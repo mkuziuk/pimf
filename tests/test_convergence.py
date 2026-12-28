@@ -48,6 +48,18 @@ def test_tight_direct_gd_reports_a_two_cycle():
     np.testing.assert_allclose(newton.imfs[0, 2], 2, rtol=0, atol=3e-12)
 
 
+@pytest.mark.parametrize(("tol", "scale"), [(np.float16(1e-6), 1.0), (np.float32(1e-6), 1e35)])
+def test_low_precision_tolerance_does_not_hide_unfinished_windows(tol, scale):
+    y = scale * (1e5 + np.array([0, 0, 100, 0, 0, 0, 0]))
+    method = IMF(SmoothAbs(scale), tol=tol)
+    with np.errstate(over="raise"), pytest.warns(RuntimeWarning, match="1 window did not converge"):
+        result = method.decompose(y, window_sizes=[5])
+    stage = result.stages[0]
+    assert stage.unconverged_windows == 1
+    assert stage.iterations == method.max_iter
+    assert stage.final_max_delta > float(tol) * (1 + np.max(np.abs(result.imfs[0])))
+
+
 def test_issue_3_spike_warns_by_default(spike):
     with pytest.warns(RuntimeWarning, match=r"Stage 1 \(window size 7\)") as caught:
         result = IMF(SmoothAbs(1.0)).decompose(spike, h1=2 * np.sqrt(2) / len(spike), k_max=1)

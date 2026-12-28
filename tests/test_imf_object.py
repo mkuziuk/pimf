@@ -22,6 +22,21 @@ def test_boundary_snapping_does_not_restart_the_geometric_schedule():
     )
 
 
+def test_float16_factor_keeps_schedule_decreasing():
+    a = np.nextafter(np.float16(1), np.float16(2))
+    h1 = 2.5e-5
+    # Keep a cap here because float16 division can repeat a subnormal bandwidth forever.
+    result = IMF().decompose(np.zeros(50_000), h1=h1, a=a, h_min=2.49e-5, k_max=10)
+    np.testing.assert_allclose(result.bandwidths, h1 / float(a) ** np.arange(5), rtol=1e-15, atol=0)
+
+
+def test_float16_minimum_does_not_end_the_schedule_early():
+    h_min = np.nextafter(np.float16(0.25), np.float16(0))
+    result = IMF().decompose(np.zeros(32), a=1.0001, h_min=h_min)
+    assert len(result.stages) == 5
+    assert result.bandwidths[-1] > float(h_min) > result.bandwidths[-1] / 1.0001
+
+
 def test_default_fractional_schedule():
     result = IMF().decompose(np.zeros(1000))
     assert result.window_sizes == [501, 355, 251, 179, 127, 91, 65, 47]
@@ -64,8 +79,9 @@ def test_stage_limit_and_inclusive_minimum_bandwidth():
     assert IMF().decompose(y, h_min=0.25).bandwidths == [0.25]
 
 
-def test_inclusive_minimum_survives_geometric_roundoff():
-    result = IMF().decompose(np.zeros(64), h_min=0.125)
+@pytest.mark.parametrize("h_min", [0.125, np.float16(0.125)])
+def test_inclusive_minimum_survives_geometric_roundoff(h_min):
+    result = IMF().decompose(np.zeros(64), h_min=h_min)
     assert len(result.bandwidths) == 3
     assert result.bandwidths[-1] == pytest.approx(0.125, abs=1e-15)
 
@@ -168,6 +184,7 @@ def test_invalid_solver_configuration_raises(config):
         {"k_max": None},
         {"h_min": 0},
         {"h_min": 0.3},
+        {"h1": 0.24987, "h_min": np.float16(0.2498779296875)},
         {"h_min": np.nan},
         {"window_sizes": []},
         {"window_sizes": [0]},
