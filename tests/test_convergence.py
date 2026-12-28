@@ -15,6 +15,39 @@ def spike():
     return y
 
 
+@pytest.mark.parametrize("lookup", [False, True])
+def test_default_gd_can_stop_short_of_a_single_positive_weight(lookup):
+    y = [0, 100, 0, 0]
+    contrast = SmoothAbs(1, lookup=lookup)
+    with pytest.warns(RuntimeWarning, match="1 window did not converge after 60 iterations"):
+        result = IMF(contrast).decompose(y)
+    assert result.window_sizes == [3, 1]
+    assert [s.unconverged_windows for s in result.stages] == [1, 0]
+    # The research GD starts at the unweighted median, even for weights [0, 1, 0].
+    np.testing.assert_allclose(result.imfs[0, 1], 71.43890582698359, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(result.reconstruction, y, rtol=0, atol=1e-12)
+    longer = IMF(contrast, max_iter=200, on_unconverged="raise").decompose(y)
+    newton = IMF(contrast, solver="newton", on_unconverged="raise").decompose(y)
+    np.testing.assert_allclose(longer.imfs[0], y, rtol=0, atol=1e-5)
+    np.testing.assert_allclose(newton.imfs[0], y, rtol=0, atol=1e-12)
+
+
+def test_tight_direct_gd_reports_a_two_cycle():
+    # The notebook's direct erf approximation has a small jump at zero.
+    y = [0, 1, 2, 3, 0]
+    contrast = SmoothAbs(1, lookup=False)
+    estimates = []
+    for cap in (60, 61, 62):
+        with pytest.warns(RuntimeWarning, match="1 window did not converge"):
+            result = IMF(contrast, tol=1e-10, max_iter=cap).decompose(y, window_sizes=[5])
+        assert result.stages[0].iterations == cap
+        estimates.append(result.imfs[0, 2])
+    assert estimates[0] < 2 < estimates[1]
+    np.testing.assert_allclose(estimates[0], estimates[2], rtol=0, atol=1e-14)
+    newton = IMF(contrast, solver="newton", on_unconverged="raise").decompose(y, window_sizes=[5])
+    np.testing.assert_allclose(newton.imfs[0, 2], 2, rtol=0, atol=3e-12)
+
+
 def test_issue_3_spike_warns_by_default(spike):
     with pytest.warns(RuntimeWarning, match=r"Stage 1 \(window size 7\)") as caught:
         result = IMF(SmoothAbs(1.0)).decompose(spike, h1=2 * np.sqrt(2) / len(spike), k_max=1)

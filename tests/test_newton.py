@@ -318,6 +318,43 @@ def test_solver_specific_defaults_and_explicit_overrides():
 
 
 @pytest.mark.parametrize("lookup", [False, True])
+def test_zero_newton_step_does_not_certify_an_unresolvable_tolerance(lookup):
+    y = [1, 2, 3, 4, 5]
+    contrast = SmoothAbs(0.2, lookup=lookup)
+    with pytest.warns(RuntimeWarning, match="windows did not converge"):
+        result = IMF(contrast, solver="newton", tol=1e-17).decompose(y, k_max=1)
+    stage = result.stages[0]
+    assert not stage.converged and stage.unconverged_windows > 0
+    assert stage.final_max_delta == pytest.approx(0, rel=0, abs=1e-17)
+    default = IMF(contrast, solver="newton", on_unconverged="raise").decompose(y, k_max=1)
+    assert default.stages[0].converged
+
+
+def test_wide_bracket_can_exhaust_default_newton_budget():
+    y = np.array(
+        [
+            1e293,
+            -1e293,
+            5522403151182,
+            12670425676904,
+            -45849855677426,
+            59470768765699,
+            -53012460234285,
+        ]
+    )
+    contrast = SmoothAbs(1e21)
+    with pytest.warns(RuntimeWarning, match="1 window did not converge after 100 iterations"):
+        capped = IMF(contrast, uniform, solver="newton").decompose(y, window_sizes=[7])
+    assert not capped.stages[0].converged
+    retry = IMF(contrast, uniform, solver="newton", max_iter=150, on_unconverged="raise")
+    result = retry.decompose(y, window_sizes=[7])
+    assert result.stages[0].iterations > capped.stages[0].iterations
+    windows = sliding_window_view(np.pad(y, 3, mode="wrap"), 7)
+    roots = bisect_roots(windows, uniform.weights(7), contrast, iterations=1200)
+    np.testing.assert_allclose(result.imfs[0], roots, rtol=retry.tol, atol=retry.tol)
+
+
+@pytest.mark.parametrize("lookup", [False, True])
 def test_tiny_H_needs_a_positional_bracket(reference, lookup):
     y = reference["tiny_H_window"][0]
     contrast = SmoothAbs(1e-14, lookup=lookup)
