@@ -10,6 +10,7 @@ from numbers import Integral, Real
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
+from . import _rust
 from ._erf import SQRT_2
 from ._newton import _newton_fit_windows
 from .contrasts import Quadratic
@@ -111,6 +112,10 @@ class IMF:
     an independent result.
     on_unconverged controls stages that hit max_iter with unconverged windows:
     "warn" emits RuntimeWarning, "raise" raises RuntimeError, "ignore" is silent.
+    backend="auto" uses the bundled Rust library when available, except for
+    short linear signals. "numpy" selects the reference fits and "rust"
+    requires the library. Custom contrasts and unsupported numerical cases
+    always use NumPy.
     """
 
     def __init__(
@@ -124,6 +129,7 @@ class IMF:
         workers=1,
         solver="gd",
         on_unconverged="warn",
+        backend="auto",
     ):
         if not isinstance(solver, str) or solver not in ("gd", "newton"):
             raise ValueError("solver must be 'gd' or 'newton'")
@@ -154,6 +160,13 @@ class IMF:
             "ignore",
         ):
             raise ValueError('on_unconverged must be "warn", "raise" or "ignore"')
+        if not isinstance(backend, str) or backend not in ("auto", "numpy", "rust"):
+            raise ValueError('backend must be "auto", "numpy" or "rust"')
+        if backend == "rust" and _rust.library() is None:
+            raise ImportError(
+                'backend="rust" requires a native pimf wheel or a source build '
+                "with PIMF_BUILD_RUST=1"
+            )
         self.contrast = Quadratic() if contrast is None else contrast
         self.kernel = squared_triangle if kernel is None else kernel
         self.boundary = boundary
@@ -162,6 +175,7 @@ class IMF:
         self.workers = int(workers)
         self.solver = solver
         self.on_unconverged = on_unconverged
+        self.backend = backend
         if solver == "newton" and not callable(getattr(self.contrast, "solve", None)):
             if not callable(getattr(self.contrast, "psi_prime", None)):
                 raise ValueError("solver='newton' requires contrast.psi_prime(r)")
@@ -254,8 +268,19 @@ class IMF:
         residual = y.copy()
         components, stages = [], []
         solve = getattr(self.contrast, "solve", None)
+        # The call overhead exceeds the savings on short weighted means.
+        short_linear = type(self.contrast) is Quadratic and len(y) <= 256
+        lib = None
+        if self.backend == "rust" or (self.backend == "auto" and not short_linear):
+            lib = _rust.library()
 
         def fit(windows, weights):
+            if lib is not None:
+                result = _rust.fit(
+                    lib, windows, weights, self.contrast, self.solver, self.max_iter, self.tol
+                )
+                if result is not None:
+                    return result
             if callable(solve):
                 return solve(windows, weights), 1, float("nan"), 0, 0, float("nan")
             if self.solver == "newton":

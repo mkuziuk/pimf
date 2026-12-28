@@ -1,4 +1,41 @@
-# Contrast benchmark
+# Benchmarks
+
+## Rust and NumPy
+
+Build the Rust library with `rustc` 1.88 or later. These commands exercise
+both backends through the public Python API.
+
+```sh
+PIMF_BUILD_RUST=1 uv sync --frozen --reinstall-package pimf
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+uv run python benchmarks/rust.py --sizes 128 1024 2048 --workers 1 4 \
+  --fixtures --repeats 6 --output /tmp/pimf-rust.json
+uv run python benchmarks/rust.py --sizes 128 256 384 512 1024 2048 4096 \
+  --default-schedule --solvers linear --repeats 30 --output /tmp/pimf-linear.json
+```
+
+The first command after setup times the full burst schedule described in
+the Newton benchmark below. The extra cases cover the 1,000-sample research
+signal and the square wave with three extreme fill values. After one warmup
+per backend, the script alternates which backend runs first. Timers cover
+`decompose`, including padding, Python calls, threads and output assembly.
+The script compares components, residuals and stage diagnostics against
+NumPy outside the timer.
+JSON includes individual wall and process CPU times, medians, iteration
+counts, convergence and maximum absolute differences.
+
+The default linear sweep measures where the native call starts to pay off.
+`backend="auto"` uses NumPy for linear signals of at most 256 samples. The
+benchmark selects `backend="rust"` explicitly to measure both sides of that
+cutoff. The crossover depends on the window schedule and machine.
+
+To try direct scores, pass `--direct --solvers gd newton`. The library
+checks the native exponential against NumPy on the research grid for each
+new H. It also checks fused versus separate multiply-add rounding for the
+linear path. When the relevant check fails, the benchmark stops and the
+library uses the NumPy reference implementation for that path.
+
+## Contrast benchmark
 
 Compare the direct and lookup evaluation modes with:
 

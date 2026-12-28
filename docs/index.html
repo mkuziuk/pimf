@@ -25,7 +25,7 @@
       <p class="nav-label">Reference</p>
       <a href="#api">Python API</a><a href="#custom">Custom kernels &amp; contrasts</a>
     </nav>
-    <div class="sidebar-note">Python ≥ 3.10<br>NumPy only<br>MIT license</div>
+    <div class="sidebar-note">Python ≥ 3.10<br>Requires NumPy<br>MIT license</div>
   </aside>
   <main id="main">
     <section id="overview" class="intro">
@@ -40,6 +40,7 @@
     <section id="quickstart">
       <h2>Install &amp; quickstart</h2>
       <pre><code class="language-bash">pip install pimf</code></pre>
+      <p>NumPy is the only runtime dependency. Compatible platform wheels include the Rust fitting routines. The portable Python wheel uses NumPy. Neither wheel requires a compiler.</p>
       <pre><code class="language-python">import numpy as np
 from pimf import IMF
 from pimf.contrasts import SmoothAbs
@@ -191,10 +192,10 @@ with warnings.catch_warnings():
 newton_result = newton.decompose(y)
 unfinished_windows = sum(stage.unconverged_windows for stage in newton_result.stages)</code></pre>
       <p>Newton defaults to <code>max_iter=100</code> and <code>tol=1e-12</code>. Explicit values override these defaults. Each window starts at its weighted mean, switching to a weighted median if the initial score slope is zero. A constant window finishes immediately without probes. The bracket spans the minimum and maximum samples having nonzero weight. The solver bisects if a Newton candidate is non-finite, leaves the bracket, or fails to reduce the step below half the step before last. Wide brackets bisect the ordered float64 values, then use arithmetic midpoints near the root. Each ordered midpoint halves the representable range, bounding wide-bracket searches to at most 64 such halvings. Newton steps and positional refinement share the iteration cap. A small step alone cannot stop a row: the scores at <code>x ± tol * (1 + abs(x))</code> must bracket a root. With <code>SmoothAbs</code> lookup scores, which are nonincreasing as computed, a finite probe is skipped when the score already evaluated at the current estimate or the candidate fixes its sign. A narrow bracket also finishes a row when its width is at most <code>tol * (1 + max(abs(lo), abs(hi)))</code>.</p>
-      <p>Use Newton when robust GD fits take too long to reach the root. Its cost depends on the signal, kernel and contrast; compare both solvers on your data. Newton uses pure NumPy and solves the same weighted score equation as GD. Differences beyond stopping roundoff occur where GD has not reached that root, including some fits marked converged by GD's small-update test. When the score is exactly zero on an interval in either lookup mode, Newton bisects to locate both boundaries and returns their midpoint. The boundary searches stop at <code>tol * (1 + max(abs(edges)))</code>. GD can return another zero on that interval.</p>
+      <p>Use Newton when robust GD fits take too long to reach the root. Its cost depends on the signal, kernel and contrast; compare both solvers on your data. Newton solves the same weighted score equation as GD. Differences beyond stopping roundoff occur where GD has not reached that root, including some fits marked converged by GD's small-update test. When the score is exactly zero on an interval in either lookup mode, Newton bisects to locate both boundaries and returns their midpoint. The boundary searches stop at <code>tol * (1 + max(abs(edges)))</code>. GD can return another zero on that interval.</p>
       <p>Newton uses the same <code>on_unconverged</code> policy as GD. Non-finite scores or estimates remain unconverged. Its default tolerance resolves root position to about <code>tol * (1 + abs(x))</code>; it does not remove the lookup table's approximation error. When <code>H &lt;&lt; tol * abs(x)</code>, <code>max_abs_score</code> can remain large because the score is steep, even though the position meets tolerance. This is expected.</p>
       <p>Each Newton iteration evaluates the score and its slope, and may add score probes or bisections. With <code>SmoothAbs</code> lookup scores, both come from one table position per sample. Fewer iterations can offset that extra cost.</p>
-      <p>On the bursty benchmark signal at lengths 1024, 2048 and 4096, Newton was 9.1x, 11.5x and 14.6x faster than default GD, and 2.2x, 2.4x and 3.2x faster than Newton in pimf 0.5.0, with bit-identical results. Every Newton window converged in at most six iterations, with no bisection fallbacks. These are median wall times from two runs of three alternating repeats after a warmup, with one worker on a shared Apple M4 Max, macOS 26.6.2, Python 3.13.13 and NumPy 2.5.1. Reproduce them with <code>uv run python benchmarks/newton.py</code> from the repository; the benchmark README lists thread limits, absolute timings and per-stage measurements.</p>
+      <p>With the NumPy backend in pimf 0.5.1 on the bursty benchmark at lengths 1024, 2048 and 4096, Newton was 9.1x, 11.5x and 14.6x faster than default GD, and 2.2x, 2.4x and 3.2x faster than Newton in pimf 0.5.0, with bit-identical results. Every Newton window converged in at most six iterations, with no bisection fallbacks. These are median wall times from two runs of three alternating repeats after a warmup, with one worker on a shared Apple M4 Max, macOS 26.6.2, Python 3.13.13 and NumPy 2.5.1. Reproduce them with <code>uv run python benchmarks/newton.py</code> from the repository; the benchmark README lists thread limits, absolute timings and per-stage measurements.</p>
     </section>
     <section id="parallel">
       <h2>Parallel execution</h2>
@@ -207,11 +208,13 @@ parallel_result = parallel.decompose(y)</code></pre>
       <h2>Python API</h2>
       <h3><code>IMF</code></h3>
       <pre><code>IMF(contrast=None, kernel=None, *, boundary="wrap", max_iter=None,
-    tol=None, workers=1, solver="gd", on_unconverged="warn")
+    tol=None, workers=1, solver="gd", on_unconverged="warn", backend="auto")
 
 IMF.decompose(y, *, h1=0.25, a=sqrt(2), k_max=8,
               h_min=None, window_sizes=None) -&gt; IMFResult</code></pre>
       <p><code>None</code> selects <code>Quadratic()</code> and <code>squared_triangle</code>. For <code>max_iter</code> and <code>tol</code>, it selects 60 and 1e-6 for GD, or 100 and 1e-12 for Newton. <code>y</code> must be nonempty, finite and one-dimensional. It is converted to floating point without modifying the input. Invalid numerical settings or an unsupported solver raise <code>ValueError</code>.</p>
+      <p><code>backend="auto"</code> uses Rust when the native library is available. Linear fits on signals of 256 samples or fewer stay in NumPy to avoid call overhead. Select <code>backend="numpy"</code> for the reference implementation or <code>backend="rust"</code> to require the library, including for short signals. The latter raises <code>ImportError</code> if the library cannot be loaded.</p>
+      <p>Both backends share the schedule, padding, thread assignment and diagnostics. Custom contrasts use the Python implementation. Built-in fits can fall back to NumPy for unsupported weight types, ambiguous median ties or when the local floating-point rounding checks fail. See the <a href="https://github.com/mkuziuk/pimf/blob/main/benchmarks/README.md">backend benchmarks</a> for details.</p>
       <h3><code>Kernel</code></h3>
       <pre><code>kernel.profile(u)
 kernel.weights(window_size, *, bandwidth=None)
@@ -272,7 +275,7 @@ class Huber(Contrast):
 huber_result = IMF(contrast=Huber(0.3), solver="newton").decompose(y)</code></pre>
       <p><code>psi_prime</code> is optional for GD. For Newton, it must return the vectorized score slope in raw residual units; this Huber score has slope one inside the quadratic region and zero outside.</p>
     </section>
-    <footer><span>pimf · NumPy-only intrinsic multiscale filtering</span><a href="https://github.com/mkuziuk/pimf/blob/main/LICENSE">MIT license</a><a href="#overview">Back to top ↑</a></footer>
+    <footer><span>pimf · Intrinsic multiscale filtering</span><a href="https://github.com/mkuziuk/pimf/blob/main/LICENSE">MIT license</a><a href="#overview">Back to top ↑</a></footer>
   </main>
 </div>
 </body>

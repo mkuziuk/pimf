@@ -9,3 +9,4 @@ build/
 .DS_Store
 .claude/worktrees/
 .claude/settings.local.json
+src/pimf/_pimf_rust.*

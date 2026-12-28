@@ -8,6 +8,10 @@ permissions:
   contents: read
 
 jobs:
+  native:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/native.yml
+
   test:
     runs-on: ubuntu-latest
     strategy:

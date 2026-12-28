@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Add an optional Rust backend for weighted means and both `SmoothAbs`
+  solvers, including direct evaluation. Existing Python calls keep their
+  return types and convergence policy. NumPy remains the only runtime
+  dependency.
+- `IMF(backend="auto")` uses Rust when available, with NumPy for short linear
+  signals and unsupported cases. Select `"numpy"` for reference fits or
+  `"rust"` to require a native installation.
+- Build platform wheels for Linux, macOS and Windows alongside the portable
+  Python wheel and source distribution.
+
 ## 0.5.1
 
 - Speed up `solver="newton"`. On the bursty benchmark signal, full
