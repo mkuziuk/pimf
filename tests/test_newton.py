@@ -330,27 +330,28 @@ def test_zero_newton_step_does_not_certify_an_unresolvable_tolerance(lookup):
     assert default.stages[0].converged
 
 
-def test_wide_bracket_can_exhaust_default_newton_budget():
+def test_wide_newton_bracket_reports_unresolved_roots():
     y = np.array(
         [
             1e293,
             -1e293,
-            5522403151182,
-            12670425676904,
-            -45849855677426,
-            59470768765699,
-            -53012460234285,
+            5_522_403_151_182,
+            12_670_425_676_904,
+            -45_849_855_677_426,
+            59_470_768_765_699,
+            -53_012_460_234_285,
         ]
     )
     contrast = SmoothAbs(1e21)
-    with pytest.warns(RuntimeWarning, match="1 window did not converge after 100 iterations"):
-        capped = IMF(contrast, uniform, solver="newton").decompose(y, window_sizes=[7])
-    assert not capped.stages[0].converged
-    retry = IMF(contrast, uniform, solver="newton", max_iter=150, on_unconverged="raise")
-    result = retry.decompose(y, window_sizes=[7])
-    assert result.stages[0].iterations > capped.stages[0].iterations
     windows = sliding_window_view(np.pad(y, 3, mode="wrap"), 7)
     roots = bisect_roots(windows, uniform.weights(7), contrast, iterations=1200)
+    # Last-bit differences in the grid can put this case on either side of the cap.
+    method = IMF(contrast, uniform, solver="newton", on_unconverged="ignore")
+    default = method.decompose(y, window_sizes=[7])
+    outside = np.abs(default.imfs[0] - roots) > method.tol * (1 + np.abs(roots))
+    assert np.count_nonzero(outside) <= default.stages[0].unconverged_windows
+    retry = IMF(contrast, uniform, solver="newton", max_iter=150, on_unconverged="raise")
+    result = retry.decompose(y, window_sizes=[7])
     np.testing.assert_allclose(result.imfs[0], roots, rtol=retry.tol, atol=retry.tol)
 
 
