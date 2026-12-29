@@ -273,7 +273,8 @@ class IMF:
         components, stages = [], []
         solve = getattr(self.contrast, "solve", None)
         # The call overhead exceeds the savings on short weighted means.
-        short_linear = type(self.contrast) is Quadratic and len(y) <= 256
+        linear = type(self.contrast) is Quadratic
+        short_linear = linear and len(y) <= 256
         lib = None
         if self.backend == "rust" or (self.backend == "auto" and not short_linear):
             lib = _rust.library()
@@ -295,6 +296,9 @@ class IMF:
             len(y) if self.workers == 1 else max(64, (len(y) + self.workers - 1) // self.workers)
         )
         chunks = [slice(start, start + chunk_size) for start in range(0, len(y), chunk_size)]
+        # A single matrix row can switch NumPy to a differently rounded dot product.
+        if linear and len(chunks) > 1 and chunks[-1].start == len(y) - 1:
+            chunks[-2:] = [slice(chunks[-2].start, len(y))]
         with (
             ThreadPoolExecutor(max_workers=len(chunks)) if len(chunks) > 1 else nullcontext()
         ) as executor:

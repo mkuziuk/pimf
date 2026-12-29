@@ -21,7 +21,9 @@ tests separately preserve the direct-erf notebook's numerical values.
 ## Convergence cases
 
 `test_convergence_matrix.py` uses the first 129 observations of
-`your_gd_1000_y` so three workers split them into 64, 64 and 1 windows.
+`your_gd_1000_y` so three workers split the robust fits into 64, 64 and 1
+windows. Linear fits keep the last two chunks together to preserve the
+serial dot product's rounding.
 The tests evaluate the weighted score on each returned component using
 the residual entering that stage. Reconstruction alone can hide a capped fit.
 

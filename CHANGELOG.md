@@ -6,6 +6,8 @@
   scalars. Both backends now compute gradient-descent thresholds in double
   precision for `float16` and `float32` tolerances so large signal values
   cannot mask unfinished windows.
+- Preserve serial rounding in parallel weighted means when just one window
+  would be assigned to the last worker.
 - Add an optional Rust backend for weighted means and both `SmoothAbs`
   solvers, including direct evaluation. Existing Python calls keep their
   return types and convergence policy. NumPy remains the only runtime
