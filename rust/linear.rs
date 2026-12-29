@@ -3,9 +3,9 @@ use std::slice::{from_raw_parts, from_raw_parts_mut};
 // Only vectorize across rows to preserve each dot product's reduction order.
 fn linear<const FUSED: bool>(samples: &[f64], weights: &[f64], out: &mut [f64]) {
     const BLOCK: usize = 32;
-    let stop = out.len() / BLOCK * BLOCK;
-    let mut blocks = out.chunks_exact_mut(BLOCK);
-    for (i, dst) in (&mut blocks).enumerate() {
+    let (blocks, tail) = out.as_chunks_mut::<BLOCK>();
+    let stop = blocks.len() * BLOCK;
+    for (i, dst) in blocks.iter_mut().enumerate() {
         let mut sums = [0.; BLOCK];
         for (src, &w) in samples[i * BLOCK..].windows(BLOCK).zip(weights) {
             for j in 0..BLOCK {
@@ -16,13 +16,9 @@ fn linear<const FUSED: bool>(samples: &[f64], weights: &[f64], out: &mut [f64]) 
                 };
             }
         }
-        dst.copy_from_slice(&sums);
+        *dst = sums;
     }
-    for (dst, src) in blocks
-        .into_remainder()
-        .iter_mut()
-        .zip(samples[stop..].windows(weights.len()))
-    {
+    for (dst, src) in tail.iter_mut().zip(samples[stop..].windows(weights.len())) {
         *dst = src.iter().zip(weights).fold(
             0.,
             |s, (&x, &w)| if FUSED { x.mul_add(w, s) } else { s + x * w },
