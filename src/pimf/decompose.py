@@ -71,6 +71,9 @@ def _gd_fit_windows(windows, weights, contrast, max_iter, tol):
     """
     weights = weights / weights.sum()
     row_weights = weights.reshape(1, -1)
+    # NumPy 2 can cast the chunk maximum down to the tolerance's dtype.
+    if isinstance(tol, (np.float16, np.float32)):
+        tol = float(tol)
 
     x = np.median(windows, axis=1)
     lower = windows.min(axis=1)
@@ -240,19 +243,20 @@ class IMF:
                 isinstance(k_max, (bool, np.bool_)) or not isinstance(k_max, Integral) or k_max <= 0
             ):
                 raise ValueError("k_max must be a positive integer or None")
-            if h_min is not None and (
-                not isinstance(h_min, Real) or not np.isfinite(h_min) or not 0 < h_min <= h1
-            ):
-                raise ValueError("h_min must be finite and in (0, h1]")
-            if k_max is None and h_min is None:
+            # With a float16 divisor, a Python float can round back to the same bandwidth.
+            h = np.float64(h1)
+            if h_min is not None:
+                if not isinstance(h_min, Real) or not np.isfinite(h_min) or not 0 < h_min <= h:
+                    raise ValueError("h_min must be finite and in (0, h1]")
+                h_min = float(h_min)
+            elif k_max is None:
                 raise ValueError("provide h_min when k_max is None")
             window_sizes, bandwidths = [], []
-            h = float(h1)
             while k_max is None or len(bandwidths) < k_max:
                 if h_min is not None and h < h_min:
                     if not np.isclose(h, h_min, rtol=1e-14, atol=0):
                         break
-                    h = float(h_min)
+                    h = h_min
                 radius = h * len(y)
                 # Snap grid-boundary roundoff in both support and weights.
                 rounded = round(radius)
