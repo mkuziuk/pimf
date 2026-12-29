@@ -132,7 +132,7 @@ def fit(lib, windows, weights, contrast, solver, max_iter, tol):
 
     if (
         not vars(contrast).keys() <= {"H", "lookup"}
-        or type(tol) not in (int, float, np.float64)
+        or type(tol) not in (int, float, np.float16, np.float32, np.float64)
         or max_iter >= 2**64
         or (not contrast.lookup and not _direct_matches(lib, contrast.H))
     ):

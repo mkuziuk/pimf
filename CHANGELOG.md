@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix stalled or shortened bandwidth schedules with low-precision NumPy
+  scalars. Both backends now compute gradient-descent thresholds in double
+  precision for `float16` and `float32` tolerances so large signal values
+  cannot mask unfinished windows.
 - Add an optional Rust backend for weighted means and both `SmoothAbs`
   solvers, including direct evaluation. Existing Python calls keep their
   return types and convergence policy. NumPy remains the only runtime

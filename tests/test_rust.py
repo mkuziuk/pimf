@@ -51,7 +51,8 @@ def test_numpy_and_short_linear_auto_bypass_rust(monkeypatch, reference):
 
 
 @pytest.mark.parametrize("backend", ["auto", "rust"])
-def test_dispatch_runs_native_fits(lib, reference, monkeypatch, backend):
+@pytest.mark.parametrize("tol", [None, np.float16(1e-6), np.float32(1e-6)])
+def test_dispatch_runs_native_fits(lib, reference, monkeypatch, backend, tol):
     def unexpected(*args):
         pytest.fail("unexpected NumPy fallback")
 
@@ -59,9 +60,9 @@ def test_dispatch_runs_native_fits(lib, reference, monkeypatch, backend):
     monkeypatch.setattr("pimf.decompose._newton_fit_windows", unexpected)
     y = reference["bursty_y"][:512]
     for solver in ("gd", "newton"):
-        IMF(SmoothAbs(1), solver=solver, backend=backend).decompose(y, window_sizes=[17])
+        IMF(SmoothAbs(1), solver=solver, backend=backend, tol=tol).decompose(y, window_sizes=[17])
         if _rust._direct_matches(lib, 1):
-            IMF(SmoothAbs(1, lookup=False), solver=solver, backend=backend).decompose(
+            IMF(SmoothAbs(1, lookup=False), solver=solver, backend=backend, tol=tol).decompose(
                 y, window_sizes=[17]
             )
     if _rust._linear_mode(lib) is not None:
