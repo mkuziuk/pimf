@@ -17,8 +17,9 @@ def test_invalid_worker_count_raises(workers):
 
 @pytest.mark.parametrize("boundary", ["wrap", "reflect", "edge"])
 @pytest.mark.parametrize("workers", [2, 3, 8, np.int64(4)])
-def test_parallel_linear_components_match_serial_across_chunk_edges(boundary, workers):
-    y = np.arange(197.0) / 10 + np.random.default_rng(777).normal(size=197)
+@pytest.mark.parametrize("n", [129, 197])
+def test_parallel_linear_components_match_serial_across_chunk_edges(boundary, workers, n):
+    y = np.arange(n) / 10 + np.random.default_rng(777).normal(size=n)
     windows = [51, 23, 7]
     serial = IMF(boundary=boundary).decompose(y, window_sizes=windows)
     parallel = IMF(boundary=boundary, workers=workers).decompose(y, window_sizes=windows)

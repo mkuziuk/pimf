@@ -10,6 +10,7 @@ from numbers import Integral, Real
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
+from . import _rust
 from ._erf import SQRT_2
 from ._newton import _newton_fit_windows
 from .contrasts import Quadratic
@@ -70,6 +71,9 @@ def _gd_fit_windows(windows, weights, contrast, max_iter, tol):
     """
     weights = weights / weights.sum()
     row_weights = weights.reshape(1, -1)
+    # NumPy 2 can cast the chunk maximum down to the tolerance's dtype.
+    if isinstance(tol, (np.float16, np.float32)):
+        tol = float(tol)
 
     x = np.median(windows, axis=1)
     lower = windows.min(axis=1)
@@ -111,6 +115,10 @@ class IMF:
     an independent result.
     on_unconverged controls stages that hit max_iter with unconverged windows:
     "warn" emits RuntimeWarning, "raise" raises RuntimeError, "ignore" is silent.
+    backend="auto" uses the bundled Rust library when available, except for
+    short linear signals. "numpy" selects the reference fits and "rust"
+    requires the library. Custom contrasts and unsupported numerical cases
+    always use NumPy.
     """
 
     def __init__(
@@ -124,6 +132,7 @@ class IMF:
         workers=1,
         solver="gd",
         on_unconverged="warn",
+        backend="auto",
     ):
         if not isinstance(solver, str) or solver not in ("gd", "newton"):
             raise ValueError("solver must be 'gd' or 'newton'")
@@ -154,6 +163,13 @@ class IMF:
             "ignore",
         ):
             raise ValueError('on_unconverged must be "warn", "raise" or "ignore"')
+        if not isinstance(backend, str) or backend not in ("auto", "numpy", "rust"):
+            raise ValueError('backend must be "auto", "numpy" or "rust"')
+        if backend == "rust" and _rust.library() is None:
+            raise ImportError(
+                'backend="rust" requires a native pimf wheel or a source build '
+                "with PIMF_BUILD_RUST=1"
+            )
         self.contrast = Quadratic() if contrast is None else contrast
         self.kernel = squared_triangle if kernel is None else kernel
         self.boundary = boundary
@@ -162,6 +178,7 @@ class IMF:
         self.workers = int(workers)
         self.solver = solver
         self.on_unconverged = on_unconverged
+        self.backend = backend
         if solver == "newton" and not callable(getattr(self.contrast, "solve", None)):
             if not callable(getattr(self.contrast, "psi_prime", None)):
                 raise ValueError("solver='newton' requires contrast.psi_prime(r)")
@@ -226,19 +243,20 @@ class IMF:
                 isinstance(k_max, (bool, np.bool_)) or not isinstance(k_max, Integral) or k_max <= 0
             ):
                 raise ValueError("k_max must be a positive integer or None")
-            if h_min is not None and (
-                not isinstance(h_min, Real) or not np.isfinite(h_min) or not 0 < h_min <= h1
-            ):
-                raise ValueError("h_min must be finite and in (0, h1]")
-            if k_max is None and h_min is None:
+            # With a float16 divisor, a Python float can round back to the same bandwidth.
+            h = np.float64(h1)
+            if h_min is not None:
+                if not isinstance(h_min, Real) or not np.isfinite(h_min) or not 0 < h_min <= h:
+                    raise ValueError("h_min must be finite and in (0, h1]")
+                h_min = float(h_min)
+            elif k_max is None:
                 raise ValueError("provide h_min when k_max is None")
             window_sizes, bandwidths = [], []
-            h = float(h1)
             while k_max is None or len(bandwidths) < k_max:
                 if h_min is not None and h < h_min:
                     if not np.isclose(h, h_min, rtol=1e-14, atol=0):
                         break
-                    h = float(h_min)
+                    h = h_min
                 radius = h * len(y)
                 # Snap grid-boundary roundoff in both support and weights.
                 rounded = round(radius)
@@ -254,8 +272,20 @@ class IMF:
         residual = y.copy()
         components, stages = [], []
         solve = getattr(self.contrast, "solve", None)
+        # The call overhead exceeds the savings on short weighted means.
+        linear = type(self.contrast) is Quadratic
+        short_linear = linear and len(y) <= 256
+        lib = None
+        if self.backend == "rust" or (self.backend == "auto" and not short_linear):
+            lib = _rust.library()
 
         def fit(windows, weights):
+            if lib is not None:
+                result = _rust.fit(
+                    lib, windows, weights, self.contrast, self.solver, self.max_iter, self.tol
+                )
+                if result is not None:
+                    return result
             if callable(solve):
                 return solve(windows, weights), 1, float("nan"), 0, 0, float("nan")
             if self.solver == "newton":
@@ -266,6 +296,9 @@ class IMF:
             len(y) if self.workers == 1 else max(64, (len(y) + self.workers - 1) // self.workers)
         )
         chunks = [slice(start, start + chunk_size) for start in range(0, len(y), chunk_size)]
+        # A single matrix row can switch NumPy to a differently rounded dot product.
+        if linear and len(chunks) > 1 and chunks[-1].start == len(y) - 1:
+            chunks[-2:] = [slice(chunks[-2].start, len(y))]
         with (
             ThreadPoolExecutor(max_workers=len(chunks)) if len(chunks) > 1 else nullcontext()
         ) as executor:

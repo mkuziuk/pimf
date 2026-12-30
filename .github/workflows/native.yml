@@ -1,0 +1,52 @@
+name: Rust wheels
+
+on: workflow_call
+
+permissions:
+  contents: read
+
+jobs:
+  wheel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v9.0.0
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - name: Check Rust sources
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          mkdir -p build
+          rustfmt --edition=2021 --check rust/lib.rs
+          clippy-driver --edition=2021 --crate-type=cdylib --emit metadata --out-dir build -D warnings rust/lib.rs
+          rustc --edition=2021 --test -O -Coverflow-checks=yes rust/lib.rs -o build/rust-tests
+          build/rust-tests
+      - name: Build native wheel from the source distribution
+        env:
+          PIMF_BUILD_RUST: "1"
+        run: uv build --out-dir raw
+      - name: Audit Linux compatibility
+        if: runner.os == 'Linux'
+        run: uvx --with patchelf auditwheel@6.8.2 repair --wheel-dir dist raw/*.whl
+      - name: Collect native wheel
+        if: runner.os != 'Linux'
+        run: mkdir dist && mv raw/*.whl dist/
+      - name: Test installed wheel
+        run: |
+          uv venv
+          uv pip install dist/*.whl 'pytest>=8'
+          uv run --no-sync python -c "from pimf import IMF; IMF(backend='rust')"
+          uv run --no-sync python -m pytest -q
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: dist-${{ matrix.os }}
+          path: dist/*.whl
+          if-no-files-found: error
