@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - Fix stalled or shortened bandwidth schedules with low-precision NumPy
   scalars. Both backends now compute gradient-descent thresholds in double
